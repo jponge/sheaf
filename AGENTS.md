@@ -1,9 +1,9 @@
 # AGENTS.md
 
 Guidance for coding agents (and humans) working on sheaf. User documentation
-is in [README.md](README.md); design decisions, history and the backlog are in
-[PLAN.md](PLAN.md) (its "Takeaways" section explains where most rules below
-come from).
+is in [README.md](README.md); design decisions and recurring pitfalls are in
+[DESIGN.md](DESIGN.md) (its "Takeaways" section explains where most rules
+below come from); open items are in [BACKLOG.md](BACKLOG.md).
 
 ## Project map
 
@@ -25,6 +25,10 @@ come from).
 - `internal/testutil/`: git fixtures and test isolation.
 - `demo/`: the vhs recording of the README demo (`setup.sh`, `check.sh`,
   `sheaf.tape`).
+- `docs/`: detailed specs moved out of the README —
+  `home-screen.md` (columns, truncation, report view),
+  `safety-details.md` (hint rules, fetch trust, `--force` boundaries),
+  `terminal.md` (OSC sequences, mouse, clipboard, window title).
 
 Worktrees are never recorded in `sheaf.yaml`: `git worktree list` is the
 source of truth.

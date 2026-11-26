@@ -237,167 +237,55 @@ sheaf prune                            # list worktrees whose branch is gone or 
 on a terminal, opens an overview of every checkout of the bundle (columns
 REPO, BRANCH, AGE, STATE). It reads local state only; nothing is fetched
 when it opens. Checkouts that cannot be inspected are shown as problem rows.
-Rows are grouped by repository (primary first, problem rows last): REPO is
-shown on every row, faint when it repeats the visible row above (with a
-filter, the row above among those it shows), except on the first row on
-screen when the list is scrolled. Faint is a text style: on a terminal
-without styles (`TERM=dumb`), every row shows the name alike.
-There is no DIR column: the directory of a checkout is the one sheaf
-derives from BRANCH (the branch or tag normalized as in
-[Repository layout](#repository-layout), e.g. `feat-x` for `feat/x`, or
-`main` for the primary checkout of `main`), except when BRANCH is followed
-by a faint `(in <dir>)`, e.g. `fix/x-v2 (in fix-x)`: a directory that
-differs, a detached checkout (`(detached 1a2b3c4) (in exp)`), a worktree
-outside the repository directory (`(in <dir>, outside)`) or a problem row
-(`- (in <dir>)`). The filter matches every directory, shown or not, and
-the branch with its `(in <dir>)` as shown (e.g. `v2 (in fix`).
-In a bundle without repositories, it lists what to run instead, one
-command per line: `sheaf add owner/repo`, `sheaf add --org <org>` and, for
-clones already in the bundle directory, `sheaf adopt <dir>` (`<dir>` is
-relative to the current directory: outside the bundle root, the hint gives
-the bundle's path before it).
+Rows are grouped by repository (primary first, problem rows last).
 
-AGE is the age of the last commit of the checkout (the author date of
-HEAD, as `git log` shows it; a rebase keeps it), rounded down: `now` under
-a minute, then minutes (`5m`), hours (`3h`), days (`2d`), weeks under 30
-days (`4w`), months of 30 days up to `11mo`, then years of 365 days (`1y`
-from 360 days, `2y`). It is empty on problem rows, on error rows, for a
-branch without commits (unborn) and when the commit cannot be read.
-STATE is `clean` or `dirty` (anything not committed, untracked files
-included), followed by `↑N ↓M`, the commits to push and to pull relative to
-the upstream as of the last fetch (e.g. `clean, ↑2 ↓1`; a zero side is
-omitted, nothing is shown when in sync), or by `upstream gone` or
-`no upstream`. A pull request worktree whose branch tracks
-`refs/pull/<n>/head` (what `wt pr` sets up for a pull request from a fork;
-git sees no upstream) shows `PR #<n>` instead, followed by the arrows
-relative to the pull request head recorded by the last `wt pr` (e.g.
-`clean, PR #7 ↑1`). STATE is coloured by its worst part: red for a divergence
-(`↑` and `↓`), `upstream gone`, errors and problem rows; yellow for local
-changes or commits to push or pull (`dirty`, `↑`, `↓`); faint for
-`no upstream`; green otherwise (clean, in sync or detached). In a narrow
-terminal, BRANCH is truncated (with `…`), the `(in <dir>)` part first
-(down to five characters and `…`, e.g. `(in f…`; left out when that does
-not fit), then the branch, down to 8 columns, so that STATE fits;
-lines that still do not fit are cut at the right, ending with `…` (as in
-every view of the TUI). The title (`sheaf: <bundle>`) and that of the
-report view show the home directory as `~`; commands in hints keep
-absolute paths, so that they can be pasted.
+AGE is the age of the last commit (author date), rounded down (`5m`, `3h`,
+`2d`, `4w`, `11mo`, `1y`). STATE is `clean` or `dirty`, followed by ahead/
+behind arrows (`↑N ↓M`), `upstream gone`, `no upstream`, or `PR #<n>` for
+pull request worktrees. STATE is coloured by severity: red for divergence,
+yellow for local changes, faint for no upstream, green otherwise.
 
-Below the table, the status line gives the number of rows selected, the
-number shown by the filter (`N shown`) and the scroll position (`rows a-b
-of n`), then the message: the outcome of the last action, or why a key was
-refused. The message wins: `N shown` and the scroll position are left out
-when they would cut it, and a message that does not fit after the number
-selected wraps to a second line (after the parts that leave it whole),
-cut with `…` only beyond it. On a problem
-row, the message is the whole problem (the table may cut it), until the
-cursor moves or a key gets another answer.
-
-On a terminal (not with `TERM=dumb`), the names of the repositories hosted
-on github.com are hyperlinks to their page (for a clone of your fork, the
-repository, as `sheaf browse` opens it), and `PR #<n>` in STATE to the pull
-request (OSC 8 sequences: most terminals open them with a ctrl- or
-cmd-click; others show the text alone). Repositories on other hosts,
-including SSH aliases of github.com, have no link.
+In a bundle without repositories, it lists what to run instead (`sheaf add`,
+`sheaf adopt`).
 
 | Key | Action |
 |---|---|
 | up/down, k/j, pgup/pgdown, home/end (g/G), mouse wheel | move (the wheel by 3 rows) |
 | space | toggle the selection of the current row |
 | a, n | select / deselect every visible row (rows hidden by the filter keep their selection) |
-| / | filter (case-insensitive substring over the cells; enter keeps it, esc clears it) |
+| / | filter (case-insensitive substring; enter keeps, esc clears) |
 | enter | change directory to the current checkout and exit (see below) |
-| y | copy the absolute path of the current checkout to the clipboard; the overview's message says `sent to the clipboard: <path>`. The terminal is asked with an OSC 52 sequence, which some terminals ignore or block by default (inside tmux, it depends on its `set-clipboard` option); not available with `TERM=dumb` |
+| y | copy the checkout's path to the clipboard (OSC 52) |
 | u | update the selected rows (or the current row) |
 | f | fetch the repositories of the selected rows (or the current row) |
-| w | add a worktree to the current row's repository: a prompt asks for a branch (an existing local or remote one, else a new branch from the default branch, as `wt add`), ctrl+t switches to a tag, then to a GitHub issue (`#` typed first in the branch mode switches to the issue directly). Up to five candidates are listed under the input: local branches and the branches of `origin` (for a clone of your fork, of `origin` and `upstream`), or tags, read from the local refs (nothing is fetched), or the first 200 open issues with their titles, most recently updated first (listed by gh; for a clone of your fork, those of the reference repository); the prompt does not wait for them. The candidates are those containing the text (case-insensitively, in issue titles too), the ones starting with it first, branches and tags in byte order (uppercase before lowercase). ↑/↓ select a candidate and tab takes it. The rest of the selected candidate, when it starts with the text (case-sensitively), else of the first one that does, is shown faint after the cursor: → or ctrl+e accepts it. Enter confirms the text as typed, not the selected candidate. In the issue mode, the text must be a number (`#123` also accepted; anything else is refused and the prompt stays open): the title of that issue is shown under the input, or, for a number that is not in the list, `not among the first 200 open issues: wt add --issue checks it` (still accepted: enter runs `wt add --issue`, which refuses a pull request or an issue that does not exist, and warns about a closed one); when the issues cannot be listed (gh missing or not logged in, issues disabled, a repository not on GitHub), one line says why |
-| # | check out a pull request of the current row's repository (GitHub only): a prompt asks for its number (`#123` also accepted), then `wt pr` runs |
-| b | open the current row on GitHub, as `sheaf browse` run in its directory (the pull request of its branch, else the repository's home page); the outcome is the overview's message (`browse: opened o/r`, `browse failed: ...`), without a report view |
-| r | remove the selected worktrees (or the current one); not the primary. Several worktrees are checked as `wt rm` checks each one (each repository fetched once) and confirmed in one dialog listing what will be removed, with the fate of each branch, and the worktrees refused |
+| w | add a worktree: prompt for a branch, ctrl+t for tags, ctrl+t again or `#` for GitHub issues; candidates listed, ↑/↓ to select, tab/→ to accept |
+| # | check out a pull request (GitHub only): prompt for its number, then `wt pr` runs |
+| b | open on GitHub (`sheaf browse`): the PR of the branch, or the home page |
+| r | remove the selected worktrees (not the primary) |
 | p, d, s | `prune`, `doctor`, `sync` on the whole bundle |
-| ? | show every key in the key help, or only the main ones again |
-| q, esc | quit with status 0 (esc first clears an applied filter) |
-| ctrl+c | exit with status 130 (during an action, cancel the action, see below) |
+| ? | toggle full key help |
+| q, esc | quit with status 0 (esc first clears a filter) |
+| ctrl+c | exit with status 130 (during an action, cancel the action) |
 
-The key help below the table is one short line (`space toggle • a/n
-all/none • enter cd • u update • f fetch • ? more • q quit`, with
-`enter path` without the shell function, see below); `?` shows the
-full list (with `/`, movement and every action), and the next overviews keep
-that choice until `?` is pressed again. The selection menus of the commands
-(e.g. `sync`, `init`) work the same way: their short line lists space, `a`,
-`n`, enter, `? more` and esc/q, and `?` shows the others (`/`, movement).
-
-To receive the mouse wheel, the overview and the report view turn on the
-terminal's mouse reporting (clicks are ignored), which is off again in the
-other views and once sheaf ends. While it is on, dragging no longer selects
-text: most terminals still select it with a modifier held, usually shift
-(option in iTerm2). Not with `TERM=dumb`.
-
-The overview is drawn on the terminal's alternate screen, so each one starts
-on a clear screen. Actions run with the TUI of the corresponding command
-(progress view, confirmation dialogs, menus, prompt) on the normal screen.
-What the action prints (the report of `doctor`, summaries, notes, warnings,
-errors) appears there as it runs, as for the command alone, and stays there
-as a log you see after quitting or after an interruption. It is then shown
-again (except for `b`, whose outcome fits in the overview's message) in a
-report view on the alternate screen, titled
-`sheaf <action>: <bundle>`, whether the action succeeded, failed or changed
-nothing. Lines wider than the terminal wrap, their continuation lines
-indented under the text (after the level word or a short label, e.g. `OK`,
-`done`, `hint:`; by 2 columns after a path). Up/down (k/j) and the mouse
-wheel scroll it, pgup/pgdown (b/space) by a page, home/end (g/G) jump to
-the top or the bottom; q, esc or enter returns to the overview (other keys
-are ignored), ctrl+c exits with 130. An action cancelled in its
-dialog, menu or prompt (enter in the `sync` menu with nothing selected
-counts as cancelled) shows no report view, unless it printed something
-(e.g. the warnings of `sync` before its menu; progress lines such as
-`listing repositories of acme...` do not count). q, esc and enter
-pressed during the first quarter second of the view (e.g. typed while
-the action ran) are ignored, so the report is not skipped unseen. The
-overview then shows the outcome: the counts of the command's summary,
-without the zero ones (e.g. `update: 1 fast-forwarded, 1 skipped
-(diverged)`, `wt rm: 2 removed, 1 refused`, `prune: 1 removed`,
-`sync: 1 added`, `doctor: 2 warnings` or `doctor: all OK`), followed by
-`(see report)` when some failed (`sync: 2 added, 1 failed (see report)`),
-`prune: nothing to prune` when nothing changed, `add failed: ...`,
-`<action>: done` for the others; quitting afterwards still exits with
-0. The selection is kept, except after an update, fetch or removal of the
-selected rows that succeeded.
-
-Ctrl-C during an action (in its progress view, which says `^C cancel`, its
-dialogs, menus or prompt, or while it prints on the normal screen) cancels
-the action, not sheaf: its work is interrupted as for the command alone
-(see [Interruption](#interruption-ctrl-c)), the report view shows what it
-printed (none when it printed nothing, e.g. Ctrl-C in its prompt), then
-the overview comes back with `<action>: interrupted` (e.g.
-`fetch: interrupted`) and the selection kept. A second Ctrl-C during the
-same action is the emergency stop, which ends sheaf with 130. Ctrl-C in
-the overview or the report view exits with 130.
+Ctrl-C during an action cancels the action only (the overview comes back
+with `<action>: interrupted`); a second Ctrl-C is the emergency stop. In
+the overview or the report view, Ctrl-C exits with 130.
 
 Enter writes the checkout's path to the file named by `SHEAF_CD_FILE`, which
 the `sheaf` shell function defined by `sheaf shell-init` creates and then
 `cd`s into. Without the shell function the path is printed alone on
-standard output, and a hint on standard error gives the line that adds
-the shell function to the startup file of the shell of `$SHELL` (bash,
-zsh or fish); the key help then says `enter path` rather than
-`enter cd`. sheaf removes `SHEAF_CD_FILE` from its environment at startup, so
-the processes it starts (git, hooks, `sheaf run` commands) never see it.
+standard output; the key help then says `enter path` rather than
+`enter cd`. sheaf removes `SHEAF_CD_FILE` from its environment at startup,
+so the processes it starts (git, hooks, `sheaf run` commands) never see it.
 
-Outside a bundle (no `sheaf.yaml` in the working directory or a parent),
-bare `sheaf`, with a terminal or not, prints four lines and exits with 0:
-
-```
-sheaf: not in a bundle: no sheaf.yaml found in /home/me/src or any parent directory
-hint: create one with `sheaf create [dir]`
-hint: or adopt existing checkouts with `sheaf init [dir]`
-hint: `sheaf --help` lists the commands
-```
-
-A command that needs a bundle fails there, or with a `--bundle` directory
-without `sheaf.yaml`, with its error and the same two `hint: ...create
-one` / `...adopt` lines on standard error (`doctor` runs anyway and gives
-its own hint). Inside a bundle, with `--no-tui` or without
+Outside a bundle (no `sheaf.yaml` found), bare `sheaf` prints four lines
+(hints for `sheaf create` and `sheaf init`) and exits with 0. A command
+that needs a bundle fails with its error and the same hints on standard
+error (`doctor` runs anyway). Inside a bundle, with `--no-tui` or without
 a terminal, bare `sheaf` prints the help.
+
+See [docs/home-screen.md](docs/home-screen.md) for the full column,
+truncation, hyperlink, mouse and report-view specification.
 
 ## Command reference
 
@@ -694,120 +582,39 @@ whose completion expands `~` on every supported fish.
 sheaf deletes data in `remove`, `wt rm`, `prune` and `sync --remove-gone`.
 These commands share one set of rules.
 
-**Confirmation.** In plain mode, nothing is deleted without `--yes`
-(`remove`, `wt rm`, `sync --remove-gone`); `prune` without `--yes` is a dry
-run. sheaf never prompts in plain mode: missing input is an error. In TUI
-mode, a dialog shows what will be deleted and asks for confirmation unless
-`--yes` is given. The hints of refusals and of `prune` give the complete
-command to run (e.g. with `--force`, `-D` or `--offline`). When `remove`,
-`wt rm` or `prune` was run with `--yes` in plain mode, the hints that run
-the refused removal again with `--force` or `-D`, the `wt rm` hint of a
-worktree that `prune` kept, and the `prune --include-branches` hint include
-`--yes`, so that they run as printed; such a hint always names the bundle
-with `--bundle <root>`, so that pasted in another bundle it still acts on
-this one. So do the other hints that carry `--yes`: the "needs
-confirmation" hints of `remove` and `wt rm` in plain mode, the dry-run
-hint of `prune`, and the `sync --remove-gone --yes` hints of `sync`. Every
-other hint leaves `--yes` out, so that the pasted command asks for
-confirmation (a dialog in TUI mode, a hint with `--yes` in plain mode), and
-names the bundle only when `--bundle` was given. That is the
-case in TUI mode, without `--yes`, and always for the `--offline` hints
-(offline, the stale remote-tracking refs that the failed fetch could not
-refresh count, so the plan must be confirmed again), the hints about pull
-request worktrees that `prune` skips (and about tag worktrees, in its
-`--json` skips), the `sheaf remove` hints of
-`sync --remove-gone` (its `--yes` confirms removing gone repositories, not
-forcing past their risks) and the `sheaf remove` that `wt rm` suggests for
-a primary checkout.
+**Confirmation.** In plain mode, nothing is deleted without `--yes`; `prune`
+without `--yes` is a dry run. sheaf never prompts in plain mode: missing
+input is an error. In TUI mode, a dialog shows what will be deleted and
+asks for confirmation. Hints give the complete command to run.
 
 **Fetch first.** `remove`, `wt rm` and `prune` fetch before deciding, so
 that commits whose remote branch was deleted count as unpushed. `--offline`
-skips the fetch and decides on the remote-tracking refs of the last fetch
-(possibly stale). For a fork, when your fork is gone or with `--offline`,
-its remote-tracking refs are not trusted (not pushed, not a merge target).
-Only the remotes sheaf fetches count: `origin` (`upstream` and your fork for
-a fork). sheaf never fetches other remotes, so their remote-tracking refs
-may be stale (a branch deleted there, a remote that no longer exists) and
-are never trusted, with or without `--offline`: commits only on them count
-as unpushed (push to `origin`, or use `--force` or `-D`). Of a trusted
-remote, only the refs its fetch writes and prunes count: the destinations
-of its fetch refspecs (`remote.<name>.fetch`, by default
-`refs/remotes/<name>/*`, as configured in the primary checkout, where sheaf
-fetches), not the refs of other remotes inside them (e.g. of a remote named
-`origin/x`); a remote with a negative refspec (`^...`) is not trusted at
-all. In a nested repository, which is fetched with `git fetch --all`, the
-same applies to the remotes that command fetches (not those with
-`remote.<name>.skipFetchAll`, nor those whose URL, after `insteadOf`
-rewriting, is inside the deleted tree), also with `--offline`. The refusals about unpushed branches
-(`remove`) and unmerged branches (`wt rm -d`, `prune --delete-branches`)
-name the untrusted refs that hold the commits; the others (detached HEAD,
-nested repositories) do not. `sync` does not accept `--offline`.
+skips the fetch and decides on possibly-stale local data. Only the remotes
+sheaf fetches count (`origin`, or `upstream` + fork); other remotes' refs
+are never trusted.
 
-**Data at risk** (refused unless `--force`):
+**Data at risk** (refused unless `--force`): uncommitted changes, untracked
+files, stashes, unpushed commits, unknown directory entries, nested
+repositories with no remote or a failed fetch, a gone remote. Commits
+reachable from a `wt pr` head or local tags do not block.
 
-- `remove`: uncommitted changes, untracked files, stashes, unpushed commits
-  in any checkout or worktree; entries of the repository directory that
-  belong to no checkout (OS files such as `.DS_Store` excepted); nested
-  repositories (also inside ignored directories) that are dirty, have
-  stashes, unpushed commits or no remote, or whose fetch failed (their
-  remote state is unknown); a remote repository that no longer exists.
-  Commits reachable from a pull request head recorded by `wt pr` count as
-  pushed (with `--offline`, as of its last fetch).
-- `wt rm`: uncommitted changes, untracked files, commits only on a detached
-  HEAD in that worktree.
-- `sync --remove-gone`: as `remove`; in addition, a gone repository whose
-  remote still answers (a likely gh token scope issue) is refused unless
-  `--force`. When more than half of an organization's tracked repositories
-  (more than one) look gone, removal also needs `--allow-mass-removal`.
+**Never overridden by `--force`:** working directory inside the target,
+locked worktrees, worktrees outside or of another repository, a missing
+primary or symlinked repository directory, a failed fetch of `origin`
+(except a gone remote), the primary checkout in `wt rm`.
 
-Commits reachable only from local tags are reported but never block (as
-for ignored files, the line says "informational, not blocking"): tags
-fetched from a remote cannot be told apart from local ones.
+**Branch deletion** mirrors `git branch -d/-D`. `wt rm -d` deletes a
+branch only if merged; `-D` deletes unmerged (commits lost).
+`prune --delete-branches` removes the worktree and keeps unmerged branches.
+Tags of tag worktrees are always kept.
 
-**Never overridden by `--force`:**
+**`prune`** has no `--force`: worktrees with uncommitted changes or
+untracked files are kept. It never touches the primary, locked/outside/tag
+worktrees, or `wt pr` branches.
 
-- the working directory is inside the repository or worktree to delete;
-- locked worktrees (`git worktree unlock` first);
-- worktrees outside the repository directory, and worktrees of another
-  repository inside it (`remove`). For `remove`, outside means not inside
-  `<bundle>/<repo>` at any depth (a worktree deeper inside is removed with
-  the directory); for `wt rm` and `prune`, it means not a direct child of
-  `<bundle>/<repo>/` (by its path or its resolved path), so a worktree such
-  as `<repo>/group/x` is refused there;
-- a missing primary checkout or a repository directory that is a symbolic
-  link (`remove`); a worktree whose directory is missing (`wt rm`: run
-  `git worktree prune`);
-- a failed fetch of `origin` (for a fork: of `upstream` or of your fork),
-  except, for `remove` and `sync --remove-gone`, a remote that appears to
-  be gone (data at risk, see above); for `wt rm` a gone `origin` or
-  `upstream` is a failed fetch too, while a gone fork is not (its
-  remote-tracking refs are just not trusted). `--offline` decides on local
-  data instead. The failed fetch of a nested repository is not one of
-  these: it is data at risk, which `--force` overrides (`remove`, `wt rm`);
-- the primary checkout in `wt rm` (use `sheaf remove`).
-
-`remove` only deletes inside `<bundle>/<repo>`, a real directory directly
-under the bundle root; symbolic links inside it are removed, not followed.
-It checks the plan again under `.sheaf.lock` after confirmation.
-
-**Branch deletion** mirrors `git branch -d/-D`. `wt rm -d` deletes the
-branch only if it is merged into its own upstream or into `origin/<default>`
-(`upstream/<default>` for a fork), or contained in another ref (an upstream
-or ref of a remote sheaf does not fetch does not count, see above); `-D`
-deletes it even if unmerged (its commits are lost). When `wt rm -d` finds
-the branch unmerged, it refuses the whole removal: the worktree is not
-removed either. `prune --delete-branches` instead removes the worktree and
-keeps the unmerged branch. `--force` only concerns the worktree's own data,
-never the branch. Tags of tag worktrees are always kept.
-
-**`prune`** has no `--force`: a worktree with uncommitted changes or
-untracked files is kept (ignored files do not block it). It never touches
-the primary checkout, worktrees outside the repository directory (not a
-direct child of it, see above), locked worktrees, tag worktrees (never
-candidates, so its text output does not mention them; `--json` lists them
-in `skipped`), or `wt pr` branches. A branch without commits of its own
-is never considered merged; a branch being rebased or bisected counts as in
-use.
+See [docs/safety-details.md](docs/safety-details.md) for the full rules on
+hint formatting, `--yes`/`--bundle` propagation, fetch trust, and `--force`
+boundaries.
 
 ## TUI and plain mode
 
@@ -816,42 +623,30 @@ terminals and `--no-tui` is not given. Otherwise it runs in plain mode:
 every TUI choice has a flag equivalent, progress goes to standard error,
 results to standard output. Commands with TUI variants: bare `sheaf`,
 `init`, `add`, `adopt`, `remove`, `fetch`, `update`, `wt rm`, `prune`,
-`sync`. The others have no TUI (`status`, `path`, `wt list`, `wt add`,
-`wt pr`, `browse`, `run`, `doctor`, `create`, `version`, `completion`,
-`shell-init`);
-`status` and `doctor` still colour their output outside plain mode (see
-below).
+`sync`. The others (`status`, `path`, `wt list`, `wt add`, `wt pr`,
+`browse`, `run`, `doctor`, `create`, `version`, `completion`,
+`shell-init`) have no TUI; `status` and `doctor` still colour their output
+outside plain mode (see below).
 
 Menus (`add --org`, `init`, `sync`): space toggles, `a` selects all
 visible, `n` none, `/` filters, enter confirms, esc or q cancels.
 
-**Colour.** Colours are used only outside plain mode (standard input and
-output on terminals, no `--no-tui`), never in plain mode, when the output
-is not a terminal, or with `--json` (standard output and error). They are
-dropped when `NO_COLOR` is non-empty or `CLICOLOR=0` (without
-`CLICOLOR_FORCE`); bold and faint are kept. Besides the TUI itself, the
-level words of what commands print are coloured, OK green, INFO faint,
-WARN yellow, FAIL red: `OK`, `INFO`, `WARN`, `FAIL` of `doctor`; `done`,
-`skipped`, `failed` of summaries (and `fast-forwarded`, `up to date`,
-`pinned` of `update`); the `warning:` and `note:` markers; `clean`,
-`dirty`, `error:` and `problem:` of `status` (the whole STATE of its
-compact table). The report view of the home
-screen colours them the same way.
+**Colour.** Dropped with `NO_COLOR`, `CLICOLOR=0`, `--no-tui`, `--json`,
+or when the output is not a terminal; bold and faint are kept. Level words
+are coloured: OK green, WARN yellow, FAIL red, INFO faint.
 
-**Working indicator.** When standard error is a terminal, a spinner line
-shows there during phases that print nothing for more than 200 ms: the
-listing of `sync` and `add --org`, the fetches of `wt add`, the gh default
-repository calls of `add`, `adopt` and `sync`. It is erased as soon as
-something is printed and when the phase ends. It is not shown while git
-may prompt on the terminal (interactive git, e.g. `wt add` with standard
-input on a terminal), nor during a progress view.
+**Working indicator.** A spinner on stderr during silent phases (org
+listings, fetches, gh calls) over 200 ms; not while git may prompt.
 
-**Terminal access for git.** git normally runs in its own session without
-the terminal, so it cannot prompt: use an SSH agent or a credential helper.
-In plain mode with standard input on a terminal, git keeps the terminal
-(so ssh can ask for a passphrase or a host key confirmation) for the
-single-repository commands `remove`, `wt add`, `wt rm` and `wt pr`, and for
-the other commands with `-j 1`. In TUI mode git never gets the terminal.
+**Terminal access for git.** git runs in its own session (use an SSH agent
+or credential helper). In plain mode with stdin on a terminal, git keeps
+the terminal for single-repository commands (`remove`, `wt add`, `wt rm`,
+`wt pr`) and for other commands with `-j 1`. In TUI mode git never gets the
+terminal.
+
+See [docs/terminal.md](docs/terminal.md) for the full terminal control
+specification (window title, progress indicator, clipboard, mouse,
+hyperlinks).
 
 ### Interruption (Ctrl-C)
 
