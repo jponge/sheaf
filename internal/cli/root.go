@@ -10,6 +10,7 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -96,6 +97,7 @@ always do so.`,
 	pf.String("bundle", "", "bundle directory (default: nearest sheaf.yaml upwards)")
 	pf.Bool("no-tui", false, "disable the interactive TUI and use plain CLI output")
 	pf.IntP("jobs", "j", runtime.NumCPU(), "repositories at once (-j 1: sheaf --help)")
+	root.SetUsageTemplate(strings.ReplaceAll(root.UsageTemplate(), ".FlagUsages", ".FlagUsagesWrapped 80"))
 
 	root.AddCommand(newVersionCmd())
 	addBundleCommands(root, d)
