@@ -13,6 +13,7 @@ coverage.*
 
 # Agent harness (worktrees)
 .claude/
+.worktrees/
 
 # Design notes kept out of version control
 /docs/superpowers/
