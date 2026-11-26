@@ -340,17 +340,10 @@ func (d Deps) emergencyNote(note string) (done func()) {
 }
 
 func (c *interruptCtl) emergencyStop() {
-	close(c.force)
+	// The notes are read before force is closed: closing it ends the
+	// operations they are about, which unregister them.
 	c.mu.Lock()
 	release, restore := c.release, c.restore
-	c.mu.Unlock()
-	if release != nil {
-		release()
-	}
-	if restore != nil {
-		restore()
-	}
-	c.mu.Lock()
 	var notes []string
 	for _, n := range c.notes {
 		if !slices.Contains(notes, n) {
@@ -358,6 +351,13 @@ func (c *interruptCtl) emergencyStop() {
 		}
 	}
 	c.mu.Unlock()
+	close(c.force)
+	if release != nil {
+		release()
+	}
+	if restore != nil {
+		restore()
+	}
 	fmt.Fprintln(c.errw, strings.Join(append([]string{"sheaf: interrupted again, killing git processes and exiting without cleanup."}, notes...), "\n"))
 	c.killAll()
 	c.exit(130)
