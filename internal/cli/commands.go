@@ -24,6 +24,7 @@ func addBundleCommands(root *cobra.Command, d Deps) {
 	addShellCommands(root)
 	addMaintenanceCommands(root, d)
 	addBrowseCommands(root, d)
+	addAgentsCommands(root, d)
 }
 
 // absFrom resolves p against the injectable working directory.
