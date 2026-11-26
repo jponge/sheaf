@@ -22,7 +22,7 @@ import (
 
 // tuiAdd: `add --org <org>` without --all/--repo offers a menu of the
 // organization's repositories, then clones with a progress view.
-func tuiAdd(c *cobra.Command, d Deps, w *ops.Workspace, h hosting.Hosting, req ops.AddRequest, jobs int) error {
+func tuiAdd(c *cobra.Command, d Deps, w *ops.Workspace, h hosting.Hosting, req ops.AddRequest, jobs int, noAgents bool) error {
 	s := newTUISession(c, d)
 	out := d.leveled(c, c.OutOrStdout())
 	defer flush(out)
@@ -62,6 +62,7 @@ func tuiAdd(c *cobra.Command, d Deps, w *ops.Workspace, h hosting.Hosting, req o
 	printFailureDetails(c.ErrOrStderr(), sum)
 	err := printSummary(out, sum)
 	printNewSources(out, before, w.Bundle())
+	autoRegenAgentsMD(w, noAgents)
 	return err
 }
 
@@ -109,7 +110,7 @@ func tuiUpdate(c *cobra.Command, d Deps, w *ops.Workspace, opts ops.UpdateOption
 // tuiInitAdopt offers the checkouts found by init (all preselected) and
 // adopts the chosen ones. Declining leaves the new bundle empty and prints
 // how to adopt later (init itself succeeded).
-func tuiInitAdopt(c *cobra.Command, d Deps, root string, cands []ops.Candidate, adoptAll bool, jobs int) error {
+func tuiInitAdopt(c *cobra.Command, d Deps, root string, cands []ops.Candidate, adoptAll bool, jobs int, noAgents bool) error {
 	s := newTUISession(c, d)
 	out := d.leveled(c, c.OutOrStdout())
 	defer flush(out)
@@ -149,12 +150,15 @@ func tuiInitAdopt(c *cobra.Command, d Deps, root string, cands []ops.Candidate, 
 	if len(left) > 0 {
 		fmt.Fprintf(out, "not adopted: %s; adopt later with: sheaf adopt %s\n", strings.Join(left, ", "), strings.Join(left, " "))
 	}
+	if err == nil {
+		autoRegenAgentsMD(w, noAgents)
+	}
 	return err
 }
 
 // tuiRemove removes a repository with a progress view; without --yes the
 // removal plan is confirmed in a dialog (default no).
-func tuiRemove(c *cobra.Command, d Deps, w *ops.Workspace, name string, opts ops.RemoveOptions, yes bool) error {
+func tuiRemove(c *cobra.Command, d Deps, w *ops.Workspace, name string, opts ops.RemoveOptions, yes bool, noAgents bool) error {
 	s := newTUISession(c, d)
 	var msg string
 	var rerr error
@@ -197,6 +201,7 @@ func tuiRemove(c *cobra.Command, d Deps, w *ops.Workspace, name string, opts ops
 		return rerr
 	}
 	fmt.Fprintln(c.OutOrStdout(), msg)
+	autoRegenAgentsMD(w, noAgents)
 	return nil
 }
 
@@ -408,7 +413,7 @@ func syncApply(ctx context.Context, d Deps, w *ops.Workspace, add, gone []ops.Pr
 // --allow-mass-removal: such refusals are displayed as failures). New
 // repositories left unselected are neither added nor excluded: the next
 // sync proposes them again (--exclude declines them for good).
-func tuiSync(c *cobra.Command, d Deps, w *ops.Workspace, rep ops.SyncReport, noFork bool) error {
+func tuiSync(c *cobra.Command, d Deps, w *ops.Workspace, rep ops.SyncReport, noFork bool, noAgents bool) error {
 	s := newTUISession(c, d)
 	out := d.leveled(c, c.OutOrStdout())
 	defer flush(out)
@@ -484,5 +489,9 @@ func tuiSync(c *cobra.Command, d Deps, w *ops.Workspace, rep ops.SyncReport, noF
 	}
 	d.reportCounts(countParts(count{addSum.Count(ops.StatusDone), "added"}, count{rmSum.Count(ops.StatusDone), "removed"},
 		count{skipped, "skipped"}, count{failed, "failed"}, count{interrupted, "interrupted"}))
-	return errors.Join(errs...)
+	err = errors.Join(errs...)
+	if err == nil {
+		autoRegenAgentsMD(w, noAgents)
+	}
+	return err
 }

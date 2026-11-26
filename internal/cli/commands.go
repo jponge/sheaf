@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/jponge/sheaf/internal/bundle"
 	"github.com/jponge/sheaf/internal/ops"
 	"github.com/spf13/cobra"
 )
@@ -81,7 +82,7 @@ func newCreateCmd(d Deps) *cobra.Command {
 }
 
 func newInitCmd(d Deps) *cobra.Command {
-	var adoptAll bool
+	var adoptAll, noAgents bool
 	cmd := &cobra.Command{
 		Use:   "init [dir]",
 		Short: "Turn a directory into a bundle and list its checkouts",
@@ -106,7 +107,7 @@ func newInitCmd(d Deps) *cobra.Command {
 				return nil
 			}
 			if d.tuiMode(c) {
-				return tuiInitAdopt(c, d, root, cands, adoptAll, OptionsFrom(c).Jobs)
+				return tuiInitAdopt(c, d, root, cands, adoptAll, OptionsFrom(c).Jobs, noAgents)
 			}
 			var names, paths []string
 			for _, cand := range cands {
@@ -124,15 +125,21 @@ func newInitCmd(d Deps) *cobra.Command {
 			}
 			defer d.emergencyNote(noteAdopt)()
 			s := ops.AdoptAll(c.Context(), w, paths, ops.AdoptOptions{Interactive: d.interactiveGit(c), Hosting: d.hosting()}, OptionsFrom(c).Jobs, plainRenderer{c.ErrOrStderr()})
-			return printSummary(out, s)
+			err = printSummary(out, s)
+			if err == nil {
+				autoRegenAgentsMD(w, noAgents)
+			}
+			return err
 		},
 	}
 	cmd.Flags().BoolVar(&adoptAll, "adopt-all", false, "adopt every checkout found")
+	cmd.Flags().BoolVar(&noAgents, "no-agents", false, "do not regenerate "+bundle.AgentsFileName)
 	return cmd
 }
 
 func newAddCmd(d Deps) *cobra.Command {
 	var req ops.AddRequest
+	var noAgents bool
 	cmd := &cobra.Command{
 		Use:   "add <owner/repo>... | add --org <org> (--all | --repo <name>...)",
 		Short: "Clone repositories into the bundle",
@@ -156,7 +163,7 @@ func newAddCmd(d Deps) *cobra.Command {
 				return err
 			}
 			if d.tuiMode(c) {
-				return tuiAdd(c, d, w, d.hosting(), req, OptionsFrom(c).Jobs)
+				return tuiAdd(c, d, w, d.hosting(), req, OptionsFrom(c).Jobs, noAgents)
 			}
 			req.Interactive = d.interactiveGit(c)
 			before := w.Bundle()
@@ -167,6 +174,7 @@ func newAddCmd(d Deps) *cobra.Command {
 			}
 			err = printSummary(c.OutOrStdout(), s)
 			printNewSources(c.OutOrStdout(), before, w.Bundle())
+			autoRegenAgentsMD(w, noAgents)
 			return err
 		},
 	}
@@ -177,12 +185,13 @@ func newAddCmd(d Deps) *cobra.Command {
 	f.StringArrayVar(&req.Repos, "repo", nil, "with --org: add this repository (repeatable)")
 	f.BoolVar(&req.IncludeArchived, "include-archived", false, "with --org: also consider archived repositories")
 	f.BoolVar(&req.NoFork, "no-fork", false, "do not look for your forks: clone each repository as origin")
+	f.BoolVar(&noAgents, "no-agents", false, "do not regenerate "+bundle.AgentsFileName)
 	return cmd
 }
 
 func newAdoptCmd(d Deps) *cobra.Command {
 	var opts ops.AdoptOptions
-	var all bool
+	var all, noAgents bool
 	cmd := &cobra.Command{
 		Use:   "adopt (<dir>... | --recheck --all)",
 		Short: "Register existing checkouts located directly in the bundle",
@@ -252,24 +261,33 @@ func newAdoptCmd(d Deps) *cobra.Command {
 				defer d.emergencyNote(noteAdopt)()
 			}
 			if d.tuiMode(c) {
-				return tuiSummary(c, d, "Adopting checkouts", func(ctx context.Context, rep ops.Reporter) ops.Summary {
+				err := tuiSummary(c, d, "Adopting checkouts", func(ctx context.Context, rep ops.Reporter) ops.Summary {
 					return ops.AdoptAll(ctx, w, dirs, opts, OptionsFrom(c).Jobs, rep)
 				})
+				if err == nil && !opts.Recheck {
+					autoRegenAgentsMD(w, noAgents)
+				}
+				return err
 			}
 			opts.Interactive = d.interactiveGit(c)
 			s := ops.AdoptAll(c.Context(), w, dirs, opts, OptionsFrom(c).Jobs, plainRenderer{c.ErrOrStderr()})
-			return printSummary(c.OutOrStdout(), s)
+			err = printSummary(c.OutOrStdout(), s)
+			if err == nil && !opts.Recheck {
+				autoRegenAgentsMD(w, noAgents)
+			}
+			return err
 		},
 	}
 	cmd.Flags().StringVar(&opts.DefaultBranch, "default-branch", "", "the repository's default branch (upstream's for a clone of your fork), when it cannot be determined (applies to every <dir>)")
 	cmd.Flags().BoolVar(&opts.Recheck, "recheck", false, "re-examine the remotes of repositories already registered (record a fork now visible, set the gh default repository) instead of adopting")
 	cmd.Flags().BoolVar(&all, "all", false, "with --recheck: re-examine every registered repository")
 	cmd.Flags().StringVar(&opts.Host, "host", "", "host to record instead of the one in the origin URL, e.g. github.com for an SSH config alias (applies to every <dir>)")
+	cmd.Flags().BoolVar(&noAgents, "no-agents", false, "do not regenerate "+bundle.AgentsFileName)
 	return cmd
 }
 
 func newRemoveCmd(d Deps) *cobra.Command {
-	var force, yes, offline bool
+	var force, yes, offline, noAgents bool
 	cmd := &cobra.Command{
 		Use:   "remove <repo>",
 		Short: "Remove a repository, its worktrees and its directory",
@@ -299,7 +317,7 @@ func newRemoveCmd(d Deps) *cobra.Command {
 				return err
 			}
 			if d.tuiMode(c) {
-				return tuiRemove(c, d, w, name, ops.RemoveOptions{Force: force, Offline: offline, WorkingDir: wd}, yes)
+				return tuiRemove(c, d, w, name, ops.RemoveOptions{Force: force, Offline: offline, WorkingDir: wd}, yes, noAgents)
 			}
 			r := plainRenderer{c.ErrOrStderr()}
 			emit := func(e ops.Event) {
@@ -335,12 +353,14 @@ func newRemoveCmd(d Deps) *cobra.Command {
 				return err
 			}
 			fmt.Fprintln(c.OutOrStdout(), msg)
+			autoRegenAgentsMD(w, noAgents)
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "remove even if data would be lost")
 	cmd.Flags().BoolVar(&offline, "offline", false, "do not fetch first (the remote state may be stale)")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "confirm the removal (required in CLI mode)")
+	cmd.Flags().BoolVar(&noAgents, "no-agents", false, "do not regenerate "+bundle.AgentsFileName)
 	return cmd
 }
 

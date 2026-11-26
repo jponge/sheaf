@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jponge/sheaf/internal/bundle"
 	"github.com/jponge/sheaf/internal/ops"
 	"github.com/spf13/cobra"
 )
@@ -25,6 +26,7 @@ type syncFlags struct {
 	yes, force, offline bool
 	allowMass           bool
 	noFork              bool
+	noAgents            bool
 }
 
 func (fl syncFlags) validate() error {
@@ -98,6 +100,7 @@ func newSyncCmd(d Deps) *cobra.Command {
 	// Accepted only to explain why it is refused (remove suggests it).
 	f.BoolVar(&fl.offline, "offline", false, "not supported (see sheaf remove --offline)")
 	_ = f.MarkHidden("offline")
+	f.BoolVar(&fl.noAgents, "no-agents", false, "do not regenerate "+bundle.AgentsFileName)
 	return cmd
 }
 
@@ -185,7 +188,7 @@ func runSync(c *cobra.Command, d Deps, fl syncFlags) error {
 		return syncErr(rep)
 	}
 	if menu {
-		return tuiSync(c, d, w, rep, fl.noFork)
+		return tuiSync(c, d, w, rep, fl.noFork, fl.noAgents)
 	}
 	excluded, err := syResolveExcludes(rep, fl.exclude, fl.includeArchived)
 	if err != nil {
@@ -235,7 +238,11 @@ func runSync(c *cobra.Command, d Deps, fl syncFlags) error {
 			errs = append(errs, printSummary(out, ops.SyncRemoveGone(ctx, w, gone, opts, OptionsFrom(c).Jobs, r)))
 		}
 	}
-	return errors.Join(errs...)
+	err = errors.Join(errs...)
+	if err == nil && (fl.addNew || fl.removeGone) {
+		autoRegenAgentsMD(w, fl.noAgents)
+	}
+	return err
 }
 
 func syPlural(n int, one, many string) string {
