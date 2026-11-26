@@ -20,6 +20,10 @@ import (
 // FileName is the name of the bundle metadata file.
 const FileName = "sheaf.yaml"
 
+// AgentsFileName is the name of the generated file that describes the
+// bundle to coding agents.
+const AgentsFileName = "AGENTS.md"
+
 // Version is the only supported sheaf.yaml schema version.
 const Version = 1
 
