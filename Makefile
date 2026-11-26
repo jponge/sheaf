@@ -1,7 +1,7 @@
 VERSION ?= dev
 LDFLAGS := -X github.com/jponge/sheaf/internal/cli.Version=$(VERSION)
 
-.PHONY: build install clean test test-shells test-symlinked-tmp vet vet-windows demo demo-check
+.PHONY: build install clean test test-shells test-symlinked-tmp vet vet-windows demo demo-check update-deps
 
 # staticcheck runs at a pinned version through `go run` (downloaded into the
 # module cache on first use): it is a tool, not a dependency of the module.
@@ -65,6 +65,10 @@ test-shells:
 	  if [ -f "$$bc" ]; then export SHEAF_TEST_BASH_COMPLETION="$$bc"; echo "bash-completion: $$bc"; fi; \
 	fi; \
 	SHEAF_TEST_REQUIRE_SHELLS=1 go test -race -count=1 -timeout $(TEST_TIMEOUT) ./internal/cli/
+
+update-deps:
+	go get -u ./...
+	go mod tidy
 
 vet:
 	go vet ./...
