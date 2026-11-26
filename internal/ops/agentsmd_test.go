@@ -105,3 +105,26 @@ func TestWriteAndExistsAgentsMD(t *testing.T) {
 		t.Fatalf("overwrite: got %q, want %q", got, data2)
 	}
 }
+
+func TestWriteAgentsMD_CleansUpOnRenameFail(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	// Place a directory where AGENTS.md would go — Rename to a directory fails.
+	target := filepath.Join(dir, bundle.AgentsFileName)
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	err := WriteAgentsMD(dir, []byte("# test\n"))
+	if err == nil {
+		t.Fatal("expected error when target is a directory")
+	}
+
+	// No orphaned temp files should remain.
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".AGENTS.md.tmp-") {
+			t.Fatalf("orphaned temp file: %s", e.Name())
+		}
+	}
+}

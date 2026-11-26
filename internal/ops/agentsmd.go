@@ -160,7 +160,8 @@ func WriteAgentsMD(root string, data []byte) error {
 	if err = tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), filepath.Join(root, bundle.AgentsFileName))
+	err = os.Rename(tmp.Name(), filepath.Join(root, bundle.AgentsFileName))
+	return err
 }
 
 // AgentsMDExists reports whether AGENTS.md exists as a regular file in root.
