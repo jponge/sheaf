@@ -572,6 +572,15 @@ with gh (nothing when gh fails), with their titles as descriptions, most
 recently updated first. zsh and fish show the descriptions; bash shows them
 as `<n>  (<title>)` when several candidates are listed.
 
+When no candidate starts with the word typed, completion (of `sheaf` and of
+`scd`) offers those that contain it, ignoring case: `muti<TAB>` completes
+`smallrye-mutiny`. Issue numbers match on the number, not on the title.
+With several such candidates, bash inserts their common start when it
+contains the word, else keeps the word as typed and lists them on the next
+`<TAB>` (with an empty entry, which keeps readline from replacing the word);
+zsh starts menu completion (the first candidate, then the next one on each
+`<TAB>`); fish shows them in its pager.
+
 The fish completion needs fish 3.1 or later. With fish older than 4.0,
 `~` in a previous word is not expanded: `sheaf --bundle ~/b path <TAB>`
 completes nothing. Give the bundle as a full path there, or use `scd`,

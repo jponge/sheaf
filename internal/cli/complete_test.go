@@ -321,3 +321,66 @@ func TestCompleteIssuesErrorsHostsAndForks(t *testing.T) {
 		t.Errorf("Issues calls %q, want %q", calls, want)
 	}
 }
+
+// When no candidate starts with the typed text, the candidates that contain
+// it, ignoring case, are offered: "muti" completes smallrye-mutiny. Prefix
+// matches, when there are any, are the only ones offered.
+func TestCompleteFallsBackToSubstring(t *testing.T) {
+	t.Parallel()
+	e, root := complBundle(t)
+	e.wantComplete(t, []string{"feat-x", "feat/x"}, "path", "a", "x")
+	e.wantComplete(t, []string{"feat-x"}, "wt", "remove", "a", "T-X")
+	e.wantComplete(t, []string{"local-only"}, "wt", "add", "a", "only")
+	e.wantComplete(t, []string{"topic/y"}, "wt", "add", "a", "IC/")
+	e.wantComplete(t, nil, "wt", "add", "a", "zz")
+	e.mustRun(t, "add", "--org", "o", "--all")
+	e.wantComplete(t, nil, "add", "--org", "x")
+	// Inside a checkout of a, "a" is a prefix of the repository a only; "A"
+	// is a prefix of nothing, and a substring of a, feat-x, feat/x and main
+	// (ignoring case).
+	e.cwd = filepath.Join(root, "a", "main")
+	e.wantComplete(t, []string{"a"}, "path", "a")
+	e.wantComplete(t, []string{"a", "feat-x", "feat/x", "main"}, "path", "A")
+}
+
+// Issues match on their number only, never on their title (the shells match
+// the inserted value, the number).
+func TestCompleteIssuesFallBackToSubstringOfTheNumber(t *testing.T) {
+	t.Parallel()
+	e, _ := complBundle(t)
+	e.fake.AddIssue("o", "a", hosting.Issue{Number: 12, Title: "Other", State: "OPEN"})
+	e.fake.AddIssue("o", "a", hosting.Issue{Number: 7, Title: "Fix 2 things", State: "OPEN"})
+	run := func(args ...string) (string, string, int) { return e.run(t, args...) }
+	for typed, want := range map[string][]string{
+		"1":   {"12\tOther"},
+		"2":   {"12\tOther"},
+		"Oth": {},
+		"Fix": {},
+	} {
+		got, dir := completeRaw(t, run, "wt", "add", "a", "--issue", typed)
+		if !slices.Equal(got, want) || dir != keepOrder {
+			t.Errorf("--issue %q = %q %s, want %q %s", typed, got, dir, want, keepOrder)
+		}
+	}
+}
+
+func TestFilterCandidates(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		names []string
+		typed string
+		want  []string
+	}{
+		{[]string{"b", "a", "b"}, "", []string{"b", "a"}},
+		{[]string{"smallrye-mutiny", "mutiny-zero", "quarkus"}, "muti", []string{"mutiny-zero"}},
+		{[]string{"smallrye-mutiny", "quarkus-MUTINY", "quarkus"}, "muti", []string{"smallrye-mutiny", "quarkus-MUTINY"}},
+		{[]string{"Smallrye"}, "s", []string{"Smallrye"}},
+		{[]string{"3\tmuti", "13\tx"}, "3", []string{"3\tmuti"}},
+		{[]string{"3\tmuti", "13\tx"}, "muti", nil},
+		{[]string{"3\tmuti", "13\tx"}, "x", nil},
+	} {
+		if got := filterCandidates(c.names, c.typed); !slices.Equal(got, c.want) {
+			t.Errorf("filterCandidates(%q, %q) = %q, want %q", c.names, c.typed, got, c.want)
+		}
+	}
+}

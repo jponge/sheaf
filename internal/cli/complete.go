@@ -154,7 +154,7 @@ func installCompletionsReport(root *cobra.Command, d Deps) []string {
 		if ok { // the order of the hosting service: most recently updated first
 			dir |= cobra.ShellCompDirectiveKeepOrder
 		}
-		return filterPrefix(issues, toComplete), dir
+		return filterCandidates(issues, toComplete), dir
 	})
 	for _, p := range [][]string{{"add"}, {"sync"}} {
 		flagOf(p, "org", k.flag(func(c *cobra.Command, _ []string) []string { return k.orgs(c) }))
@@ -175,7 +175,7 @@ type completer struct{ d Deps }
 // positional wraps a candidate function into a ValidArgsFunction.
 func (k completer) positional(fn func(c *cobra.Command, args []string) []string) cobra.CompletionFunc {
 	return func(c *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-		return filterPrefix(fn(c, args), toComplete), cobra.ShellCompDirectiveNoFileComp
+		return filterCandidates(fn(c, args), toComplete), cobra.ShellCompDirectiveNoFileComp
 	}
 }
 
@@ -191,10 +191,26 @@ func (k completer) repoOnly(c *cobra.Command, args []string) []string {
 	return nil
 }
 
-func filterPrefix(names []string, prefix string) []string {
+// filterCandidates returns the names (without duplicates, in their order)
+// whose value, the part before a TAB and a description, starts with typed;
+// when none does, those whose value contains typed, ignoring case: "muti"
+// completes smallrye-mutiny. The shell scripts let these through (see
+// cmd_shell.go): bash and zsh would otherwise keep only prefix matches, fish
+// matches substrings itself.
+func filterCandidates(names []string, typed string) []string {
+	value := func(n string) string { v, _, _ := strings.Cut(n, "\t"); return v }
 	var out []string
 	for _, n := range names {
-		if strings.HasPrefix(n, prefix) && !slices.Contains(out, n) {
+		if strings.HasPrefix(value(n), typed) && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	if out != nil {
+		return out
+	}
+	lower := strings.ToLower(typed)
+	for _, n := range names {
+		if strings.Contains(strings.ToLower(value(n)), lower) && !slices.Contains(out, n) {
 			out = append(out, n)
 		}
 	}

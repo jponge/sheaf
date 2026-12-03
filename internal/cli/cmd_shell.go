@@ -50,7 +50,7 @@ func newCompletionCmd() *cobra.Command {
 				"  sheaf completion bash > ~/.local/share/bash-completion/completions/sheaf\n"+
 				"  sheaf completion bash | sudo tee /etc/bash_completion.d/sheaf >/dev/null\n\n"+
 				"or add `source <(sheaf completion bash)` to ~/.bashrc.",
-			func(r *cobra.Command, w io.Writer) error { return r.GenBashCompletionV2(w, true) }),
+			genBashCompletion),
 		gen("zsh", "Generate the zsh completion script",
 			"Generate the zsh completion script. Completion must be enabled in your shell; if it\n"+
 				"is not, run once:\n\n"+
@@ -60,7 +60,7 @@ func newCompletionCmd() *cobra.Command {
 				"or install it for every session, in a directory of $fpath:\n\n"+
 				"  sheaf completion zsh > \"${fpath[1]}/_sheaf\"\n\n"+
 				"and restart the shell.",
-			func(r *cobra.Command, w io.Writer) error { return r.GenZshCompletion(w) }),
+			genZshCompletion),
 		gen("fish", "Generate the fish completion script",
 			"Generate the fish completion script.\n\n"+
 				"Load it in the current session:\n\n"+
@@ -87,15 +87,120 @@ var fishCompletionFixes = []struct{ old, new string }{
 		"    set -l lastArg (string escape -- (commandline -ct | string unescape --style=script))\n"},
 }
 
+// bashCompletionFixes patch the script of cobra's GenBashCompletionV2
+// (v1.10.2), which keeps only the candidates that start with the word: when
+// none does, it now offers all those of sheaf, which contain the word (see
+// filterCandidates), and keeps the word as typed when readline would replace
+// it with their longest common prefix (see bashKeepWord).
+var bashCompletionFixes = []struct{ old, new string }{
+	{"    else\n        __sheaf_handle_completion_types\n    fi\n",
+		"    else\n        __sheaf_handle_completion_types_or_substrings\n    fi\n"},
+	{"\n__sheaf_handle_completion_types() {\n", `
+# sheaf: when no candidate starts with the word, offer all those of sheaf,
+# which contain it (ignoring case). __sheaf_handle_completion_types escapes
+# completions in place: it is restored for the second call.
+__sheaf_handle_completion_types_or_substrings() {
+    local sheafCompletions=("${completions[@]}") sheafTyped=$cur
+    __sheaf_handle_completion_types
+    (( ${#COMPREPLY[@]} == 0 && ${#sheafCompletions[@]} > 0 )) || return 0
+    completions=("${sheafCompletions[@]}")
+    local cur=
+    __sheaf_handle_completion_types
+    __sheaf_keep_word "$sheafTyped"
+}
+` + bashKeepWord("__sheaf_keep_word") + `
+__sheaf_handle_completion_types() {
+`},
+}
+
+// bashKeepWord returns the bash function name, to call with the word being
+// completed when COMPREPLY holds candidates that do not start with it (they
+// contain it, ignoring case). With several, readline replaces the word with
+// their longest common prefix (TAB, and show-all-if-ambiguous): when that
+// prefix does not contain the word, an empty candidate is added, so that
+// there is no common prefix and readline keeps the word (it then lists the
+// candidates, the empty one as a blank). Not for menu completion (COMP_TYPE
+// 37, 42), which inserts the candidates themselves, nor for listing (63).
+// Compatible with bash 3.2: no ${var,,}.
+func bashKeepWord(name string) string {
+	return name + `() {
+  local lcd c nocase=0
+  (( ${#COMPREPLY[@]} > 1 )) || return 0
+  case $COMP_TYPE in 37 | 42 | 63) return 0 ;; esac
+  shopt -q nocasematch && nocase=1
+  shopt -u nocasematch
+  lcd=${COMPREPLY[0]}
+  for c in "${COMPREPLY[@]}"; do
+    while [[ $c != "$lcd"* ]]; do lcd=${lcd%?}; done
+  done
+  shopt -s nocasematch
+  [[ $lcd == *"$1"* ]] || COMPREPLY+=("")
+  ((nocase)) || shopt -u nocasematch
+}
+`
+}
+
+// zshSubstringMatcher is the compadd match specification of the zsh
+// completions: case-insensitive, anywhere in the candidate. sheaf offers the
+// candidates that start with the word or, when there are none, those that
+// contain it, ignoring case (see filterCandidates); zsh would otherwise keep
+// only those that start with it.
+const zshSubstringMatcher = `m:{[:lower:][:upper:]}={[:upper:][:lower:]} l:|=* r:|=*`
+
+// zshMenuForSubstrings is a zsh function, called after compadd with the word
+// being completed (unquoted) and the candidates (lines, a description after
+// a TAB): when there are several matches and no candidate starts with the
+// word, it starts menu completion, which inserts whole candidates. zsh would
+// otherwise insert the part common to them around the word, which can be a
+// word sheaf can't complete: "-mutiny" for smallrye-mutiny and
+// quarkus-mutiny, a flag for cobra.
+const zshMenuForSubstrings = `__sheaf_menu_for_substrings() {
+  local -a vals
+  (( compstate[nmatches] > 1 )) || return 0
+  vals=("${(@)${(@f)2}%%$'\t'*}")
+  (( ${#${(M)vals:#${(b)1}*}} )) || compstate[insert]=menu
+}
+`
+
+// zshCompletionFixes patch the script of cobra's GenZshCompletion (v1.10.2)
+// to match with zshSubstringMatcher and use zshMenuForSubstrings.
+var zshCompletionFixes = []struct{ old, new string }{
+	{`        if eval _describe $keepOrder "completions" completions $flagPrefix $noSpace; then` + "\n" +
+		`            __sheaf_debug "_describe found some completions"` + "\n",
+		`        if eval _describe $keepOrder "completions" completions -M "'` + zshSubstringMatcher + `'" $flagPrefix $noSpace; then` + "\n" +
+			`            __sheaf_debug "_describe found some completions"` + "\n" +
+			`            if [ -n "$flagPrefix" ]; then` + "\n" +
+			`                __sheaf_menu_for_substrings "${(Q)${lastParam#*=}}" "${out%$'\n'*}"` + "\n" +
+			`            else` + "\n" +
+			`                __sheaf_menu_for_substrings "${(Q)lastParam}" "${out%$'\n'*}"` + "\n" +
+			`            fi` + "\n"},
+	{"\n# don't run the completion function when being source-ed or eval-ed\n",
+		"\n" + zshMenuForSubstrings + "\n# don't run the completion function when being source-ed or eval-ed\n"},
+}
+
+func genBashCompletion(r *cobra.Command, w io.Writer) error {
+	return genPatchedCompletion("bash", func(b io.Writer) error { return r.GenBashCompletionV2(b, true) }, bashCompletionFixes, w)
+}
+
+func genZshCompletion(r *cobra.Command, w io.Writer) error {
+	return genPatchedCompletion("zsh", r.GenZshCompletion, zshCompletionFixes, w)
+}
+
 func genFishCompletion(r *cobra.Command, w io.Writer) error {
+	return genPatchedCompletion("fish", func(b io.Writer) error { return r.GenFishCompletion(b, true) }, fishCompletionFixes, w)
+}
+
+// genPatchedCompletion writes the script gen generates with fixes applied;
+// each old text must occur exactly once (else cobra's script changed).
+func genPatchedCompletion(shell string, gen func(io.Writer) error, fixes []struct{ old, new string }, w io.Writer) error {
 	var b strings.Builder
-	if err := r.GenFishCompletion(&b, true); err != nil {
+	if err := gen(&b); err != nil {
 		return err
 	}
 	script := b.String()
-	for _, f := range fishCompletionFixes {
+	for _, f := range fixes {
 		if n := strings.Count(script, f.old); n != 1 {
-			return fmt.Errorf("internal error: cobra's fish completion script changed (%d occurrences of %q)", n, strings.TrimSpace(f.old))
+			return fmt.Errorf("internal error: cobra's %s completion script changed (%d occurrences of %q)", shell, n, strings.TrimSpace(f.old))
 		}
 		script = strings.Replace(script, f.old, f.new, 1)
 	}
@@ -211,8 +316,8 @@ _sheaf_scd_dequote() {
 }
 
 _sheaf_scd() {
-  local i n w v pre cur line dq dq_quote dq_head bq=$'\x60' d=4
-  local -a args=() out=()
+  local i n w v pre cur line dq dq_quote dq_head bq=$'\x60' d=4 all=0
+  local -a args=() out=() vals=()
   COMPREPLY=()
   # COMP_WORDS are as typed: unquote them. COMP_WORDBREAKS splits --bundle=X
   # into three words: join them again.
@@ -255,25 +360,41 @@ _sheaf_scd() {
     [[ $d =~ ^[0-9]+$ ]] || d=4
     unset 'out[${#out[@]}-1]'
   fi
+  # The candidates that start with the word or, when there are none, all
+  # those of sheaf path, which contain it (ignoring case).
   for line in "${out[@]}"; do
     line="${line%%$'\t'*}"
     case "$line" in
       '' | --jobs | -j | --no-tui) continue ;;
-      "$cur"*)
-        if [[ $dq_quote == "'" ]]; then
-          COMPREPLY+=("${line#"$dq_head"}")
-        elif [[ $dq_quote == '"' ]]; then
-          line=${line#"$dq_head"}
-          line=${line//\\/\\\\}
-          line=${line//\$/\\\$}
-          line=${line//"$bq"/\\$bq}
-          COMPREPLY+=("${line//\"/\\\"}")
-        else
-          COMPREPLY+=("$(printf '%q' "$line")")
-        fi
-        ;;
+      "$cur"*) vals+=("$line") ;;
     esac
   done
+  if ((${#vals[@]} == 0)); then
+    all=1
+    for line in "${out[@]}"; do
+      line="${line%%$'\t'*}"
+      case "$line" in
+        '' | --jobs | -j | --no-tui) continue ;;
+      esac
+      # inside a quote, readline replaces the text after it only
+      [[ -n $dq_quote && $line != "$dq_head"* ]] && continue
+      vals+=("$line")
+    done
+  fi
+  for line in "${vals[@]}"; do
+    if [[ $dq_quote == "'" ]]; then
+      COMPREPLY+=("${line#"$dq_head"}")
+    elif [[ $dq_quote == '"' ]]; then
+      line=${line#"$dq_head"}
+      line=${line//\\/\\\\}
+      line=${line//\$/\\\$}
+      line=${line//"$bq"/\\$bq}
+      COMPREPLY+=("${line//\"/\\\"}")
+    else
+      COMPREPLY+=("$(printf '%q' "$line")")
+    fi
+  done
+  ((all)) && _sheaf_scd_keep_word "$cur"
   if ((${#COMPREPLY[@]} == 0 && (d & 4) == 0)); then
     compopt -o filenames 2>/dev/null
     while IFS= read -r line; do
@@ -282,7 +403,7 @@ _sheaf_scd() {
   fi
 }
 complete -F _sheaf_scd scd
-`,
+` + bashKeepWord("_sheaf_scd_keep_word"),
 	"zsh": `# sheaf runs sheaf; after the home screen (bare sheaf) it changes the
 # directory to the checkout chosen there, which sheaf writes to the file
 # named by SHEAF_CD_FILE. Other commands run as without this function.
@@ -337,12 +458,13 @@ _sheaf_scd() {
   lines=("${(@)lines[1,-2]}")
   lines=("${(@)lines:#(|--jobs|-j|--no-tui)(|${tab}*)}")
   if (( ${#lines} )); then
-    compadd -- "${(@)lines%%${tab}*}"
+    compadd -M '` + zshSubstringMatcher + `' -- "${(@)lines%%${tab}*}"
+    __sheaf_menu_for_substrings "$args[-1]" "${(F)lines}"
   elif (( ! (d & 4) )); then
     _path_files -/
   fi
 }
-if (( $+functions[compdef] )); then
+` + zshMenuForSubstrings + `if (( $+functions[compdef] )); then
   compdef _sheaf_scd scd
 fi
 `,

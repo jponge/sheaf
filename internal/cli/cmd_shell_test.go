@@ -601,6 +601,13 @@ func TestFishCompletion(t *testing.T) {
 		{parent, `scd --bundle my\ bu`, name + "/\n==\n"},
 		{root, `sheaf path a q\&`, "q&r\n==\n"},
 		{root, `sheaf path a 'x$`, "x$y\n==\n"},
+		// no candidate starts with the word: those that contain it,
+		// ignoring case (fish matches them itself)
+		{root, "scd a ain", "main\n==\n"},
+		{root, "scd a MAIN", "main\n==\n"},
+		{root, "sheaf path a ain", "main\n==\n"},
+		{root, "sheaf wt add a EV", "dev\n==\n"},
+		{root, `scd a \&r`, "q&r\n==\n"},
 		// previous words with spaces (fish passes them unescaped)
 		{parent, `sheaf --bundle "` + name + `" path a `, all},
 		{parent, `sheaf --bundle ` + strings.ReplaceAll(name, " ", `\ `) + ` path a `, all},
@@ -910,4 +917,154 @@ func bashCompletion(t *testing.T) string {
 		t.Skipf("bash-completion not found (%v; SHEAF_TEST_BASH_COMPLETION not set): bash completion of sheaf NOT tested", err)
 	}
 	return p
+}
+
+// fuzzyBundle is shellBundle with the worktrees feature/1234-a, fix/1234-b,
+// alpha-mutiny and beta-mutiny in a: "1234" is a substring of four candidates
+// whose longest common prefix, "f", does not contain it; the part common to
+// the candidates that contain "muti" is "-mutiny", a flag for cobra.
+func fuzzyBundle(t *testing.T) (*env, string) {
+	t.Helper()
+	e, root := shellBundle(t)
+	for _, b := range []string{"feature/1234-a", "fix/1234-b", "alpha-mutiny", "beta-mutiny"} {
+		e.mustRun(t, "wt", "add", "a", b, "--no-fetch")
+	}
+	return e, root
+}
+
+// Without a candidate that starts with the word, the bash completion of scd
+// offers those that contain it (ignoring case), escaped; when readline would
+// replace the word with their longest common prefix, which does not contain
+// it, an empty candidate keeps the word as typed.
+func TestScdBashCompletionFallsBackToSubstring(t *testing.T) {
+	t.Parallel()
+	bin := sheafBinary(t)
+	_, root := fuzzyBundle(t)
+	pre := `eval "$(sheaf shell-init bash)"; `
+	for _, c := range []struct {
+		words []string
+		want  string
+	}{
+		{[]string{"scd", "a", "ain"}, "[main]\n"},
+		{[]string{"scd", "a", "MAIN"}, "[main]\n"},
+		{[]string{"scd", "a", "&r"}, "[q\\&r]\n"},
+		{[]string{"scd", "a", "eat"}, "[feat-x]\n[feat/x]\n[feature-1234-a]\n[feature/1234-a]\n"},
+		{[]string{"scd", "a", "EAT"}, "[feat-x]\n[feat/x]\n[feature-1234-a]\n[feature/1234-a]\n"}, // "feat" contains it, ignoring case
+		{[]string{"scd", "a", "1234"}, "[feature-1234-a]\n[feature/1234-a]\n[fix-1234-b]\n[fix/1234-b]\n[]\n"},
+		{[]string{"scd", "a", "zz"}, "[]\n"}, // no candidate: printf prints the empty format once
+		{[]string{"scd", "a", "f"}, "[feat-x]\n[feat/x]\n[feature-1234-a]\n[feature/1234-a]\n[fix-1234-b]\n[fix/1234-b]\n"},
+	} {
+		if got := runBash(t, bin, root, pre+scdComplete(c.words...)); got != c.want {
+			t.Errorf("%q: got %q, want %q", c.words, got, c.want)
+		}
+	}
+	// Inside a quote, readline replaces the text after it: a candidate that
+	// does not start with the text before the quote can't be inserted.
+	for word, want := range map[string]string{`"'ain"`: "[main]\n", `"ea'T"`: "[]\n"} {
+		script := pre + "COMP_WORDS=(scd a " + word + "); COMP_CWORD=2; _sheaf_scd; printf '[%s]\\n' \"${COMPREPLY[@]}\"; "
+		if got := runBash(t, bin, root, script); got != want {
+			t.Errorf("%s: got %q, want %q", word, got, want)
+		}
+	}
+}
+
+// The words inserted by bash and zsh for a word that no candidate starts
+// with, through the completion of scd and that of sheaf (cobra's scripts):
+// a single match replaces the word. With several, bash keeps what was typed
+// unless their longest common prefix contains it; zsh starts menu completion
+// (the first candidate, then the next one on each TAB).
+func TestFuzzyCompletionInteractive(t *testing.T) {
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is not installed: no pty-driven completion test")
+	}
+	bin := sheafBinary(t)
+	_, root := fuzzyBundle(t)
+	// args shows the arguments it receives; for cobra's scripts, it is sheaf
+	// when they run it as `args __complete ...`.
+	const args = "args() { if [ \"$1\" = __complete ]; then command sheaf \"$@\"; else printf '<%s>' \"$@\"; echo; fi; }\n"
+	zshRC := "[[ -n $SHEAF_TEST_ZSH_MODULE_PATH ]] && module_path=(${(s.:.)SHEAF_TEST_ZSH_MODULE_PATH} $module_path)\n" +
+		"autoload -U compinit && compinit -u -D\nsource <(sheaf completion zsh)\neval \"$(sheaf shell-init zsh)\"\n" + args
+	for _, c := range []struct {
+		shell, name, rc string
+	}{
+		{"bash", "scd", "eval \"$(sheaf shell-init bash)\"\n" + args + "complete -F _sheaf_scd args\n"},
+		{"bash", "sheaf", "source <(sheaf completion bash)\n" + args + "complete -F __start_sheaf args\n"},
+		{"zsh", "scd", zshRC + "compdef _sheaf_scd args\n"},
+		{"zsh", "sheaf", zshRC + "compdef _sheaf args\n"},
+	} {
+		t.Run(c.shell+"/"+c.name, func(t *testing.T) {
+			shell, rcText := "/bin/bash", c.rc
+			if c.shell == "zsh" {
+				shell = shellBinary(t, "zsh")
+			} else if c.name == "sheaf" {
+				bc := bashCompletion(t)
+				compat := filepath.Join(filepath.Dir(bc), "..", "..", "..", "etc", "bash_completion.d")
+				rcText = "BASH_COMPLETION_COMPAT_DIR='" + compat + "'\n. '" + bc + "'\n" + rcText
+			}
+			// scd's arguments are those of sheaf path
+			pre := "args "
+			if c.name == "sheaf" {
+				pre = "args path "
+			}
+			wantPre := strings.Repeat("<path>", strings.Count(pre, "path")) + "<a>"
+			cases := []struct{ keys, want string }{
+				{pre + `a ain\t`, wantPre + "<main>"},
+				{pre + `a MAIN\t`, wantPre + "<main>"},
+				{pre + `a \\&r\t`, wantPre + "<q&r>"},
+				{pre + `a fe\t`, wantPre + "<feat>"}, // prefix matches, as before
+			}
+			if c.shell == "bash" {
+				cases = append(cases,
+					struct{ keys, want string }{pre + `a 1234\t`, wantPre + "<1234>"},
+					struct{ keys, want string }{pre + `a muti\t`, wantPre + "<muti>"},
+					struct{ keys, want string }{pre + `a eat\t`, wantPre + "<feat>"})
+			} else {
+				cases = append(cases,
+					struct{ keys, want string }{pre + `a 1234\t`, wantPre + "<feature-1234-a>"},
+					struct{ keys, want string }{pre + `a muti\t`, wantPre + "<alpha-mutiny>"},
+					struct{ keys, want string }{pre + `a muti\t\t`, wantPre + "<beta-mutiny>"})
+			}
+			if c.name == "sheaf" { // a flag value given with =
+				muti := "<--branch=muti>" // bash: no common prefix
+				if c.shell == "zsh" {
+					muti = "<--branch=alpha-mutiny>"
+				}
+				cases = append(cases,
+					struct{ keys, want string }{`args path --repo a --branch=fe\t`, "<path><--repo><a><--branch=feat>"},
+					struct{ keys, want string }{`args path --repo a --branch=muti\t`, "<path><--repo><a>" + muti})
+			}
+			dir := t.TempDir()
+			rc, script := filepath.Join(dir, "rc"), filepath.Join(dir, "drive.py")
+			for f, s := range map[string]string{rc: rcText, script: ptyDriver} {
+				if err := os.WriteFile(f, []byte(s), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			argv := []string{"-I", script, shell, bin, root, rc}
+			for _, k := range cases {
+				argv = append(argv, k.keys, `\n`)
+			}
+			out, err := exec.Command(py, argv...).CombinedOutput()
+			if err != nil {
+				t.Fatalf("driver: %v\n%s", err, out)
+			}
+			// in order (zsh redraws the prompt after listing a menu)
+			rest := string(out)
+			for _, k := range cases {
+				i := strings.Index(rest, "\n"+k.want+"\r\n")
+				if i < 0 {
+					t.Errorf("%q: missing %q", k.keys, k.want)
+					continue
+				}
+				rest = rest[i+1+len(k.want):]
+			}
+			if strings.Contains(string(out), "DRIVER:") {
+				t.Error("the driver timed out")
+			}
+			if t.Failed() {
+				t.Logf("pty output:\n%s", out)
+			}
+		})
+	}
 }
